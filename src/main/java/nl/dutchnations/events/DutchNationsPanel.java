@@ -244,6 +244,7 @@ final class DutchNationsPanel extends PluginPanel
                 List<ClanFeed.ClanEvent> planned = upcoming.stream().filter(event -> event.start().isAfter(now)).collect(Collectors.toList());
                 addCalendar(planned, "WEEK".equals(viewMode) ? 7 : ("KWARTAAL".equals(viewMode) ? 91 : 31));
             }
+            addOpenRegistrations(upcoming, now);
         }
         add(Box.createVerticalGlue()); revalidate(); repaint();
     }
@@ -790,7 +791,7 @@ final class DutchNationsPanel extends PluginPanel
         JPanel topRow = new JPanel(); topRow.setOpaque(false); topRow.setLayout(new BoxLayout(topRow, BoxLayout.X_AXIS));
         topRow.add(badge); topRow.add(Box.createHorizontalGlue());
         OffsetDateTime now = OffsetDateTime.now();
-        if (("BOSS".equalsIgnoreCase(event.type) || "CLAN_EVENT".equalsIgnoreCase(event.type) || "CLAN_VS_CLAN".equalsIgnoreCase(event.type)) && registrationOpen(event, now))
+        if (registrationOpen(event, now))
         {
             JButton register = new JButton("Aanmelden");
             register.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 10)); register.setMargin(new Insets(2, 6, 2, 6));
@@ -907,8 +908,26 @@ final class DutchNationsPanel extends PluginPanel
         return feed == null || feed.learnerTemplates == null ? java.util.Collections.emptyList() : feed.learnerTemplates;
     }
 
+    private void addOpenRegistrations(List<ClanFeed.ClanEvent> events, OffsetDateTime now)
+    {
+        List<ClanFeed.ClanEvent> open = events.stream()
+            .filter(event -> registrationOpen(event, now))
+            .sorted(Comparator.comparing(event -> OffsetDateTime.parse(event.registrationEndsAt).toInstant()))
+            .collect(Collectors.toList());
+        if (open.isEmpty()) return;
+
+        add(Box.createRigidArea(new Dimension(0, 10)));
+        JPanel heading = card(STONE);
+        heading.add(bodyLabel("OPEN AANMELDINGEN", GOLD, Font.BOLD, 13f));
+        add(heading);
+        add(Box.createRigidArea(new Dimension(0, 7)));
+        addActiveSection(open);
+    }
+
     private static boolean registrationOpen(ClanFeed.ClanEvent event, OffsetDateTime now)
     {
+        if (!"BOSS".equalsIgnoreCase(event.type) && !"CLAN_EVENT".equalsIgnoreCase(event.type)
+            && !"CLAN_VS_CLAN".equalsIgnoreCase(event.type)) return false;
         if (blank(event.registrationUrl) || blank(event.registrationEndsAt) || !now.isBefore(event.start())) return false;
         try { return now.isBefore(OffsetDateTime.parse(event.registrationEndsAt)); }
         catch (RuntimeException ignored) { return false; }

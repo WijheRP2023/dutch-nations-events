@@ -18,6 +18,7 @@ final class EventDraft
     String registrationUrl;
     String registrationEndsAt;
     String youtubeUrl;
+    String discordImage;
     String discordText;
     String clansOne;
     String clansTwo;
