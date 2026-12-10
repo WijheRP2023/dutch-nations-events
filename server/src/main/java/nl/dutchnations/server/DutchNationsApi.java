@@ -8,6 +8,8 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
+import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.FileUpload;
@@ -198,23 +200,43 @@ public final class DutchNationsApi
             store.error("Discord-bot", "Eventbericht niet geplaatst: eventmeldingenkanaal niet bereikbaar");
             return;
         }
-        sendDiscordParts(channel, event, channelId, splitDiscordMessage(discordEventText(event)), 0, new ArrayList<>());
+        sendDiscordParts(channel, event, channelId, splitDiscordMessage(discordEventText(event)), 0, new ArrayList<>(), true);
     }
 
-    private void sendDiscordParts(TextChannel channel, Event event, String channelId, List<String> parts, int index, List<String> messageIds)
+    private void sendDiscordParts(TextChannel channel, Event event, String channelId, List<String> parts, int index, List<String> messageIds, boolean allowImage)
     {
         if (index >= parts.size())
         {
             store.setDiscordMessage(event.id, String.join(",", messageIds), channelId);
             return;
         }
-        channel.sendMessage(parts.get(index)).queue(
+        boolean withImage = allowImage && index == 0 && !blank(event.discordImage);
+        String part = parts.get(index);
+        var messageAction = channel.sendMessage(withImage ? "@everyone" : part);
+        messageAction.setAllowedMentions(index == 0 ? List.of(Message.MentionType.EVERYONE) : List.of());
+        if (withImage)
+        {
+            messageAction.addFiles(FileUpload.fromData(Base64.getDecoder().decode(event.discordImage), "event.png"))
+                .setEmbeds(new EmbedBuilder().setImage("attachment://event.png").build(),
+                    new EmbedBuilder().setDescription(part.substring("@everyone\n".length())).build());
+        }
+        messageAction.queue(
             message ->
             {
                 messageIds.add(message.getId());
-                sendDiscordParts(channel, event, channelId, parts, index + 1, messageIds);
+                sendDiscordParts(channel, event, channelId, parts, index + 1, messageIds, false);
             },
-            error -> store.error("Discord-bot", "Eventbericht kon niet worden geplaatst in het eventmeldingenkanaal"));
+            error ->
+            {
+                if (withImage)
+                {
+                    store.error("Discord-bot", "Eventbericht met afbeelding kon niet worden geplaatst; tekst wordt opnieuw geprobeerd");
+                    sendDiscordParts(channel, event, channelId, parts, index, messageIds, false);
+                    return;
+                }
+                if (!messageIds.isEmpty()) store.setDiscordMessage(event.id, String.join(",", messageIds), channelId);
+                store.error("Discord-bot", "Eventbericht kon niet worden geplaatst in het eventmeldingenkanaal");
+            });
     }
 
     private void updateDiscordEvent(Event event)
@@ -249,7 +271,7 @@ public final class DutchNationsApi
 
     private static String discordEventText(Event event)
     {
-        StringBuilder text = new StringBuilder("**" + event.title + "**");
+        StringBuilder text = new StringBuilder("@everyone\n**" + event.title + "**");
         if (!blank(event.bossList)) text.append("\nBosses/activiteiten: ").append(event.bossList.replace(";", ", "));
         else if (!blank(event.activity)) text.append("\nActiviteit: ").append(event.activity);
         appendDiscordDateTime(text, event);
@@ -393,6 +415,7 @@ public final class DutchNationsApi
             if (event == null) { sendError(exchange, 400, "Ongeldige eventgegevens"); return; }
             event.id = existing.id;
             event.discordDescription = blank(event.discordText) ? existing.discordDescription : event.discordText;
+            if (event.discordImage == null) event.discordImage = existing.discordImage;
             event.discordMessageId = existing.discordMessageId;
             event.discordChannelId = existing.discordChannelId;
             if (event.dropSource == null) event.dropSource = existing.dropSource;
@@ -1037,6 +1060,7 @@ public final class DutchNationsApi
         if (!validOptional(event.dropItems, 12000)) return "Droplijst is ongeldig of langer dan 12.000 tekens";
         if (!blank(event.dropSource) && !PvmWarProgress.SOURCE.equals(event.dropSource)) return "Ongeldige dropbron";
         if (!blank(event.dropChannelUrl) && !validDiscordChannelUrl(event.dropChannelUrl)) return "Dropkanaal is ongeldig";
+        if (!validEventImage(event.discordImage)) return "De Discord-afbeelding moet een PNG van maximaal 4 MiB zijn";
         if (!validOptional(event.discordText, 12000)) return "Discord-beschrijving is ongeldig of langer dan 12.000 tekens";
         int descriptionLength = event.description == null ? 0 : event.description.length();
         int discordDescriptionLength = event.discordText == null ? 0 : event.discordText.length();
@@ -1096,10 +1120,19 @@ public final class DutchNationsApi
         templates.add(template);
     }
 
+    private static boolean validEventImage(String image)
+    {
+        if (image == null || image.isEmpty()) return true;
+        if (image.length() > 5_592_408) return false;
+        try { return validParticipantPng(Base64.getDecoder().decode(image)); }
+        catch (IllegalArgumentException ex) { return false; }
+    }
+
     private static <T> T read(HttpExchange exchange, Class<T> type) throws IOException
     {
-        byte[] body = exchange.getRequestBody().readNBytes(32_769);
-        if (body.length > 32_768) return null;
+        int limit = type == Event.class ? 32_768 + 5_592_408 : 32_768;
+        byte[] body = exchange.getRequestBody().readNBytes(limit + 1);
+        if (body.length > limit) return null;
         try { return GSON.fromJson(new String(body, StandardCharsets.UTF_8), type); }
         catch (RuntimeException ex) { return null; }
     }
@@ -1335,6 +1368,7 @@ public final class DutchNationsApi
                 catch (RuntimeException ex) { active = false; }
                 if (!active) visible.codeword = "";
                 visible.discordDescription = "";
+                visible.discordImage = null;
                 visible.discordMessageId = "";
                 visible.discordChannelId = "";
                 feed.events.add(visible);
@@ -1785,6 +1819,7 @@ public final class DutchNationsApi
     static final class Member { String rsn; String role; String updatedAt; Boolean tokenActive; }
     static final class Event
     {
+        String discordImage;
         String id; String startsAt; String endsAt; String type; String title;
         String world; String host; String description; String codeword; String checklist; String requiredPlugins; String strategyWikiUrl; String driveUrl; String dropListUrl; String registrationUrl; String registrationEndsAt; String youtubeUrl; String discordText; String discordDescription; String discordMessageId; String discordChannelId;
         String clansOne; String clansTwo; String activity; String bossList; String dropItems; String dropChannelUrl; String dropSource; String teamNames;
