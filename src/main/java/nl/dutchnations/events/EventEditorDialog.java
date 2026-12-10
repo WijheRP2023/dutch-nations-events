@@ -6,9 +6,8 @@ import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.Window;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Base64;
+import java.util.concurrent.atomic.AtomicReference;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -21,7 +20,6 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
-import javax.swing.JFileChooser;
 import javax.swing.JComboBox;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JLabel;
@@ -32,6 +30,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import net.runelite.client.util.Filepath;
 
 final class EventEditorDialog
 {
@@ -70,16 +69,22 @@ final class EventEditorDialog
         JTextField host = new JTextField();
         JTextField description = new JTextField();
         JTextArea discordText = new JTextArea(4, 24);
+        AtomicReference<Filepath> discordImageFile = new AtomicReference<>();
         JTextField discordImagePath = new JTextField();
         discordImagePath.setEditable(false);
         JCheckBox removeDiscordImage = new JCheckBox("Huidige Discord-afbeelding verwijderen");
         JButton chooseDiscordImage = new JButton("PNG kiezen");
         chooseDiscordImage.addActionListener(action -> {
-            JFileChooser chooser = new JFileChooser();
-            chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PNG-afbeelding", "png"));
-            if (chooser.showOpenDialog(chooseDiscordImage) == JFileChooser.APPROVE_OPTION)
+            List<Filepath> selection = new Filepath.Chooser()
+                .setIsOpen()
+                .setAcceptsFiles()
+                .addExtensionFilter("PNG-afbeelding", "png")
+                .showDialog(chooseDiscordImage);
+            if (selection != null && !selection.isEmpty())
             {
-                discordImagePath.setText(chooser.getSelectedFile().getAbsolutePath());
+                Filepath image = selection.get(0);
+                discordImageFile.set(image);
+                discordImagePath.setText(image.getFileName());
                 removeDiscordImage.setSelected(false);
             }
         });
@@ -381,9 +386,9 @@ final class EventEditorDialog
                 if (extraTextAnswer == JOptionPane.OK_OPTION) draft.discordText = discordText.getText().trim();
             }
             if (removeDiscordImage.isSelected()) draft.discordImage = "";
-            else if (!discordImagePath.getText().isEmpty())
+            else if (discordImageFile.get() != null)
             {
-                try (java.io.InputStream input = Files.newInputStream(Path.of(discordImagePath.getText())))
+                try (java.io.InputStream input = discordImageFile.get().openInputStream())
                 {
                     byte[] image = input.readNBytes(4 * 1024 * 1024 + 1);
                     if (image.length == 0 || image.length > 4 * 1024 * 1024)
