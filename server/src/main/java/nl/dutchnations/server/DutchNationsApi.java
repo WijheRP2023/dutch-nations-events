@@ -106,6 +106,7 @@ public final class DutchNationsApi
         server.createContext("/api/announcement-channel", this::announcementChannel);
         server.createContext("/api/announcement-visibility", this::announcementVisibility);
         server.createContext("/api/event-announcement-channel", this::eventAnnouncementChannel);
+        server.createContext("/api/drop-chat-redaction", this::dropChatRedaction);
         server.createContext("/api/drop-channel", this::dropChannel);
         server.createContext("/api/drop-list", this::googleDropList);
         server.createContext("/api/drop-test", this::dropTest);
@@ -560,6 +561,24 @@ public final class DutchNationsApi
         store.saveAnnouncementsVisible(change.visible);
         store.audit(actor, change.visible ? "Mededelingenknop zichtbaar gemaakt" : "Mededelingenknop verborgen");
         send(exchange, 200, map("announcementsVisible", change.visible));
+    }
+
+    private void dropChatRedaction(HttpExchange exchange) throws IOException
+    {
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        if ("GET".equals(exchange.getRequestMethod()))
+        {
+            send(exchange, 200, map("enabled", store.dropChatRedactionEnabled()));
+            return;
+        }
+        if (!"POST".equals(exchange.getRequestMethod())) { methodNotAllowed(exchange); return; }
+        Actor actor = authenticate(exchange);
+        if (actor == null || !actor.owner()) { sendError(exchange, 403, "Alleen de owner kan chatafscherming wijzigen"); return; }
+        DropChatRedaction change = read(exchange, DropChatRedaction.class);
+        if (change == null || change.enabled == null) { sendError(exchange, 400, "Instelling ontbreekt"); return; }
+        store.saveDropChatRedaction(change.enabled);
+        store.audit(actor, change.enabled ? "Chatafscherming ingeschakeld" : "Chatafscherming uitgeschakeld");
+        send(exchange, 200, map("enabled", change.enabled));
     }
 
     private void dropChannel(HttpExchange exchange) throws IOException
@@ -1505,6 +1524,8 @@ public final class DutchNationsApi
         {
             return discordChannelId(state.eventAnnouncementsUrl);
         }
+        synchronized boolean dropChatRedactionEnabled() { return !Boolean.FALSE.equals(state.dropChatRedactionEnabled); }
+        synchronized void saveDropChatRedaction(boolean enabled) { state.dropChatRedactionEnabled = enabled; changed(); }
         synchronized void saveDropChannelUrl(String value) { state.dropChannelUrl = value; changed(); }
         synchronized String dropChannelUrl() { return state.dropChannelUrl; }
         synchronized void saveTeamDropChannelUrl(int team,String value)
@@ -1804,6 +1825,7 @@ public final class DutchNationsApi
         String announcementsUrl = "";
         Boolean announcementsVisible = true;
         String eventAnnouncementsUrl = "";
+        Boolean dropChatRedactionEnabled;
         String dropChannelUrl = "";
         String teamOneDropChannelUrl="",teamTwoDropChannelUrl="",teamThreeDropChannelUrl="";
         long announcementsSequence;
@@ -1832,6 +1854,7 @@ public final class DutchNationsApi
         String id; String name; String title; String description; String discordDescription; String checklist;
         String requiredPlugins; String strategyWikiUrl; String youtubeUrl;
     }
+    static final class DropChatRedaction { Boolean enabled; }
     static final class RoleChange { String rsn; String role; }
     static final class AnnouncementChannel { String url; Integer team; }
     static final class DropTestReport { String eventId; String rsn; String item; int quantity; String screenshot; }
