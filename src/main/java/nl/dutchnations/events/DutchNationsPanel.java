@@ -79,6 +79,7 @@ final class DutchNationsPanel extends PluginPanel
     private final Consumer<RoleDraft> saveRole;
     private final Consumer<String> saveAnnouncementChannel;
     private final Consumer<String> saveEventAnnouncementChannel;
+    private Runnable configureDropChat = () -> { };
     private final Consumer<String> saveDropChannel;
     private final Consumer<Boolean> saveAnnouncementsVisibility;
     private final LongSupplier announcementReadSequence;
@@ -150,6 +151,7 @@ final class DutchNationsPanel extends PluginPanel
         render();
     }
     void eventAnnouncementChannelFailed(String message) { eventAnnouncementSettingsStatus = message; render(); }
+    void setDropChatConfigurator(Runnable configure) { configureDropChat = configure; }
     void dropChannelStatus(String message) { dropChannelStatus = message; render(); }
     void dropChannelLoaded(String url) { dropChannelUrl = url == null ? "" : url; }
     void dropChannelSaved(String url) { dropChannelLoaded(url); if (feed != null) feed.dropChannelUrl = url; dropChannelStatus("Screenshotkanaal opgeslagen."); }
@@ -386,6 +388,10 @@ final class DutchNationsPanel extends PluginPanel
         JButton dropChannel = button("Screenshotkanaal instellen");
         dropChannel.addActionListener(event -> configureDropChannel());
         drops.add(Box.createRigidArea(new Dimension(0, 7))); drops.add(dropChannel);
+        JButton dropChat = button("Chatafscherming instellen");
+        dropChat.addActionListener(event -> configureDropChat.run());
+        drops.add(Box.createRigidArea(new Dimension(0, 7)));
+        drops.add(dropChat);
         if (!blank(dropChannelStatus)) drops.add(bodyText(dropChannelStatus, Color.LIGHT_GRAY, Font.PLAIN, 11f));
         add(drops); add(Box.createRigidArea(new Dimension(0, 7)));
 

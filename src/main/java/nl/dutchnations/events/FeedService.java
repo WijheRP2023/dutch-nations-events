@@ -28,6 +28,7 @@ final class FeedService
     static final String ANNOUNCEMENT_CHANNEL_URL = API_BASE_URL + "/api/announcement-channel";
     static final String ANNOUNCEMENT_VISIBILITY_URL = API_BASE_URL + "/api/announcement-visibility";
     static final String EVENT_ANNOUNCEMENT_CHANNEL_URL = API_BASE_URL + "/api/event-announcement-channel";
+    static final String DROP_CHAT_REDACTION_URL = API_BASE_URL + "/api/drop-chat-redaction";
     static final String DROP_CHANNEL_URL = API_BASE_URL + "/api/drop-channel";
     static final String DROP_TEST_URL = API_BASE_URL + (Boolean.getBoolean("dutch.nations.local") ? "/api/local-drop-test" : "/api/event-drops");
     static final String DROP_LIST_URL = API_BASE_URL + "/api/event-drop-list";
@@ -209,6 +210,32 @@ final class FeedService
     }
     private static final class DropListResponse { String source; List<String> items; }
     private static final class DropTestResponse { boolean delivered; boolean discordQueued; }
+    void dropChatRedaction(Boolean enabled, String token, AnnouncementVisibilityListener listener)
+    {
+        HttpUrl url = https(DROP_CHAT_REDACTION_URL);
+        if (url == null || (enabled != null && blank(token))) { listener.failure("Owner-token of serveradres ontbreekt."); return; }
+        Request.Builder request = new Request.Builder().url(url).header("Cache-Control", "no-cache");
+        if (enabled != null)
+            request.header("Authorization", "Bearer " + token.trim())
+                .post(RequestBody.create(JSON, gson.toJson(java.util.Collections.singletonMap("enabled", enabled))));
+        client.newCall(request.build()).enqueue(new Callback()
+        {
+            @Override public void onFailure(Call call, IOException e) { listener.failure("Chatafscherming kon niet worden opgehaald of opgeslagen."); }
+            @Override public void onResponse(Call call, Response response) throws IOException
+            {
+                try (Response ignored = response)
+                {
+                    if (!response.isSuccessful() || response.body() == null)
+                    { listener.failure("Chatafscherming gaf HTTP " + response.code() + "."); return; }
+                    DropChatRedactionResponse result = gson.fromJson(response.body().string(), DropChatRedactionResponse.class);
+                    if (result == null || result.enabled == null) listener.failure("Ongeldige instelling voor chatafscherming.");
+                    else listener.success(result.enabled);
+                }
+                catch (com.google.gson.JsonParseException e) { listener.failure("Ongeldige instelling voor chatafscherming."); }
+            }
+        });
+    }
+
     void saveAnnouncementsVisibility(boolean visible, String token, AnnouncementVisibilityListener listener)
     {
         HttpUrl parsed = https(ANNOUNCEMENT_VISIBILITY_URL);
@@ -393,6 +420,7 @@ final class FeedService
         AnnouncementChannel(String url) { this.url = url; }
     }
     private static final class AnnouncementVisibility { final boolean visible; AnnouncementVisibility(boolean visible) { this.visible = visible; } }
+    private static final class DropChatRedactionResponse { Boolean enabled; }
     private static final class AnnouncementVisibilityResponse { Boolean announcementsVisible; }
     private static final class AnnouncementChannelResponse { String announcementsUrl; String eventAnnouncementsUrl; String dropChannelUrl; }
     private static final class ApiError { String error; }

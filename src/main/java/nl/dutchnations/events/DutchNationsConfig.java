@@ -56,6 +56,6 @@ public interface DutchNationsConfig extends Config
     default boolean showWomCompetition() { return true; }
 
     @ConfigItem(keyName = "shareDropScreenshots", name = "Event-dropscreenshots delen", position = 11,
-        description = "Deelnemerstest met Loot Tracker, alleen tijdens actieve events: verstuurt spelbeeld, naam en drop naar het ingestelde Discord-kanaal; chat kan zichtbaar zijn. Geen management-token nodig.")
+        description = "Deelnemerstest met Loot Tracker: verstuurt spelbeeld en dropgegevens naar Discord. Chat is standaard afgedekt, maar kan zichtbaar zijn als de owner de afscherming uitzet.")
     default boolean shareDropScreenshots() { return false; }
 }

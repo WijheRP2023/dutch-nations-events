@@ -4,6 +4,8 @@ import com.google.gson.Gson;
 import com.google.inject.Provides;
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.image.BufferedImage;
@@ -36,6 +38,8 @@ import net.runelite.api.clan.ClanTitle;
 import net.runelite.api.Player;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
@@ -114,6 +118,7 @@ public class DutchNationsPlugin extends Plugin
         panel = new DutchNationsPanel(config, this::refresh, this::canManage, this::isOwner,
             this::isAdministrator, this::isLearnerHost, this::canManageRoles, this::fetchRoles, this::fetchOwnerLogs, this::hasClanAccess,
             this::createEvent, this::updateEvent, this::deleteEvent, this::createLearnerTemplate, this::updateLearnerTemplate, this::deleteLearnerTemplate, this::saveRole, this::saveAnnouncementChannel, this::saveEventAnnouncementChannel, this::saveDropChannel, this::saveAnnouncementsVisibility, this::announcementReadSequence, this::markAnnouncementsRead, this::localPlayerName);
+        panel.setDropChatConfigurator(this::configureDropChatRedaction);
         ClanFeed cached = service.parse(configs.getConfiguration(DutchNationsConfig.GROUP, CACHE));
         if (cached != null) { feed = cached; panel.update(cached, "Opgeslagen versie; update wordt gecontroleerd."); }
         button = NavigationButton.builder().tooltip("Dutch Nation").icon(icon()).priority(6).panel(panel).build();
@@ -290,12 +295,32 @@ public class DutchNationsPlugin extends Plugin
 
     private void captureLocalDrop(String eventId, String rsn, String name, int quantity)
     {
+        FeedService currentService = service;
+        if (currentService == null) return;
+        currentService.dropChatRedaction(null, null, new FeedService.AnnouncementVisibilityListener()
+        {
+            @Override public void success(boolean enabled)
+            {
+                if (service == currentService) captureLocalDrop(eventId, rsn, name, quantity, enabled);
+            }
+            @Override public void failure(String message) { success(true); }
+        });
+    }
+
+    private void captureLocalDrop(String eventId, String rsn, String name, int quantity, boolean redactChat)
+    {
         drawManager.requestNextFrameListener(image ->
         {
             if (!config.shareDropScreenshots() || !activeDropEvent(eventId) || image == null || image.getWidth(null) <= 0 || image.getHeight(null) <= 0) return;
-            BufferedImage copy = new BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_RGB);
-            Graphics2D graphics = copy.createGraphics();
-            try { graphics.drawImage(image, 0, 0, null); } finally { graphics.dispose(); }
+            String time = CHAT_DATE_TIME.format(OffsetDateTime.now(ZoneId.of("Europe/Amsterdam")));
+            BufferedImage copy = redactChat
+                ? redactDropScreenshot(image, rsn, name, quantity, time)
+                : DropScreenshotRedaction.withDropDetails(image, rsn, name, quantity, time);
+            if (copy == null)
+            {
+                showDropTestStatus("Chat kon niet veilig worden afgedekt. Gebruik je eigen screenshot.");
+                return;
+            }
             executor.execute(() ->
             {
                 if (!config.shareDropScreenshots() || !activeDropEvent(eventId)) return;
@@ -317,6 +342,30 @@ public class DutchNationsPlugin extends Plugin
                 catch (IOException ex) { showDropTestStatus("Dropscreenshot kon niet worden gemaakt."); }
             });
         });
+    }
+
+    private BufferedImage redactDropScreenshot(java.awt.Image frame, String rsn, String item, int quantity, String time)
+    {
+        if (!client.isClientThread()) return null;
+        Dimension canvas = client.getRealDimensions();
+        Widget chat = client.getWidget(InterfaceID.Chatbox.CHATAREA);
+        if (chat == null) return null;
+        Rectangle chatBounds = chat.getBounds();
+        if (chatBounds == null || chatBounds.isEmpty()) return null;
+
+        java.util.List<Rectangle> chatAreas = new java.util.ArrayList<>();
+        chatAreas.add(chatBounds);
+        int[] privateLines = {InterfaceID.PmChat.PM1, InterfaceID.PmChat.PM2, InterfaceID.PmChat.PM3,
+            InterfaceID.PmChat.PM4, InterfaceID.PmChat.PM5};
+        for (int id : privateLines)
+        {
+            Widget line = client.getWidget(id);
+            if (line == null || line.isHidden()) continue;
+            Rectangle bounds = line.getBounds();
+            if (bounds == null || bounds.isEmpty()) return null;
+            chatAreas.add(bounds);
+        }
+        return DropScreenshotRedaction.redact(frame, canvas, chatAreas, rsn, item, quantity, time);
     }
 
     private boolean activeDropEvent(String eventId)
@@ -628,6 +677,41 @@ public class DutchNationsPlugin extends Plugin
         if (!canManage()) { panel.status("Je RuneScape-naam heeft geen managementrechten."); return; }
         panel.status("Event verwijderen...");
         service.deleteEvent(FeedService.EVENTS_URL, config.managementToken(), eventId, new SaveResult("Event verwijderd."));
+    }
+
+    private void configureDropChatRedaction()
+    {
+        if (!isOwner()) return;
+        FeedService currentService = service;
+        if (currentService == null) return;
+        currentService.dropChatRedaction(null, null, new FeedService.AnnouncementVisibilityListener()
+        {
+            @Override public void success(boolean enabled)
+            {
+                SwingUtilities.invokeLater(() ->
+                {
+                    if (panel == null || service != currentService || !isOwner()) return;
+                    String action = enabled ? "uitschakelen" : "inschakelen";
+                    String text = enabled
+                        ? "Chatafscherming staat aan. Als je die uitschakelt, kan de chat van deelnemers zichtbaar zijn in Discord. Doorgaan?"
+                        : "Chatafscherming staat uit. Wil je de chat van deelnemers weer afdekken?";
+                    if (JOptionPane.showConfirmDialog(panel, text, "Chatafscherming " + action,
+                        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+                    currentService.dropChatRedaction(!enabled, config.managementToken(), new FeedService.AnnouncementVisibilityListener()
+                    {
+                        @Override public void success(boolean saved) { failure("Chatafscherming staat " + (saved ? "aan." : "uit.")); }
+                        @Override public void failure(String message)
+                        {
+                            SwingUtilities.invokeLater(() -> { if (panel != null) panel.dropChannelStatus(message); });
+                        }
+                    });
+                });
+            }
+            @Override public void failure(String message)
+            {
+                SwingUtilities.invokeLater(() -> { if (panel != null) panel.dropChannelStatus(message); });
+            }
+        });
     }
 
     private void saveDropChannel(String url)
