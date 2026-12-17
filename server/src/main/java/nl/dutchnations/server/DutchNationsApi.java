@@ -13,6 +13,7 @@ import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.FileUpload;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -53,6 +54,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.LogManager;
 
 public final class DutchNationsApi
 {
@@ -96,6 +98,11 @@ public final class DutchNationsApi
 
     private void start(String bind, int port, String discordBotToken) throws IOException
     {
+        // The JDK HTTP server's diagnostics can include connection details and request URLs.
+        // Keep application diagnostics separate from the transport logger.
+        byte[] logging = "com.sun.net.httpserver.level=OFF\n".getBytes(StandardCharsets.UTF_8);
+        LogManager.getLogManager().updateConfiguration(new ByteArrayInputStream(logging),
+            key -> (previous, replacement) -> replacement == null ? previous : replacement);
         HttpServer server = HttpServer.create(new InetSocketAddress(bind, port), 0);
         server.createContext("/", this::root);
         server.createContext("/health", exchange -> send(exchange, 200, map("status", "ok")));
